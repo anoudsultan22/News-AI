@@ -1,7 +1,9 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import requests
+import feedparser
 from bs4 import BeautifulSoup
+from datetime import datetime
 
 app = FastAPI()
 
@@ -16,8 +18,14 @@ app.add_middleware(
 OLLAMA_URL = "http://localhost:11434"
 MODEL = "qwen2.5:1.5b-instruct"
 
+news_cache = {
+    "date": None,
+    "openai": None,
+    "microsoft": None,
+    "nvidia": None
+}
 
-# ===== AI =====
+
 def ask_ollama(prompt):
     try:
         response = requests.post(
@@ -29,107 +37,141 @@ def ask_ollama(prompt):
             },
             timeout=60
         )
-        return response.json()["response"]
-    except:
-        return "تعذر إنشاء الملخص"
 
-
-# ===== جلب محتوى الخبر =====
-def get_news_content(url):
-    try:
-        headers = {"User-Agent": "Mozilla/5.0"}
-        res = requests.get(url, headers=headers, timeout=10)
-        res.encoding = "utf-8"
-
-        soup = BeautifulSoup(res.text, "html.parser")
-        paragraphs = soup.find_all("p")
-
-        text = " ".join([p.get_text() for p in paragraphs])
-
-        return text[:1000] if text else "تحديثات تقنية حديثة."
+        data = response.json()
+        return data.get("response", "").strip()
 
     except:
-        return "تحديثات تقنية حديثة."
+        return "لا يوجد ملخص متاح"
 
 
-# ===== HOME =====
+def build_prompt(content):
+    return f"""
+أنت محرر نشرة تقنية.
+
+إذا كان النص باللغة الإنجليزية قم بكتابته بالعربية بشكل مختصر.
+
+القواعد:
+- ثلاث جمل فقط
+
+النص:
+{content}
+"""
+
+
+def clean_text(text):
+    soup = BeautifulSoup(text, "html.parser")
+    text = soup.get_text()
+    text = text.replace("\n", " ")
+    return text[:600]
+
+
+def get_rss_news(rss_url):
+
+    headers = {"User-Agent": "Mozilla/5.0"}
+
+    response = requests.get(rss_url, headers=headers)
+
+    feed = feedparser.parse(response.text)
+
+    if not feed.entries:
+        return "لا يوجد خبر متاح", "لا يوجد وصف", ""
+
+    news = feed.entries[0]
+
+    title = news.get("title", "خبر تقني")
+    link = news.get("link", "")
+    description = news.get("summary", "")
+
+    if description == "":
+        description = title
+
+    description = clean_text(description)
+
+    return title, description, link
+
+
 @app.get("/")
 def home():
-    return {"message": "AI is working 🚀"}
+    return {"message": "AI Tech News API Running 🚀"}
 
 
-# ===== SDAIA =====
-@app.get("/news")
-def news():
-    url = "https://sdaia.gov.sa/en/MediaCenter/News/Pages/NewsDetails.aspx?NewsID=354"
-    content = get_news_content(url)
-
-    prompt = f"""
-أنت محرر نشرة تقنية رسمية
-- 3 أسطر فقط
-- بدون مقدمة
-- أسلوب رسمي
-
-النص:
-{content}
-"""
-
-    summary = ask_ollama(prompt)
-
-    return {
-        "title": "سدايا - SDAIA",
-        "summary": summary,
-        "link": url
-    }
-
-
-# ===== DGA =====
-@app.get("/dga-news")
-def dga_news():
-    url = "https://dga.gov.sa/ar/news"
-    content = get_news_content(url)
-
-    prompt = f"""
-أنت محرر نشرة تقنية رسمية
-- 3 أسطر فقط
-- بدون مقدمة
-- أسلوب رسمي
-
-النص:
-{content}
-"""
-
-    summary = ask_ollama(prompt)
-
-    return {
-        "title": "هيئة الحكومة الرقمية - DGA",
-        "summary": summary,
-        "link": url
-    }
-
-
-# ===== OpenAI (مستقر 🔥) =====
+# OpenAI News
 @app.get("/openai-news")
 def openai_news():
 
-    url = "https://openai.com/news/"
+    today = datetime.now().date()
 
-    content = get_news_content(url)
+    if news_cache["date"] == today and news_cache["openai"]:
+        return news_cache["openai"]
 
-    prompt = f"""
-أنت محرر نشرة تقنية رسمية
-- 3 أسطر فقط
-- بدون مقدمة
-- أسلوب رسمي
+    rss = "https://openai.com/news/rss.xml"
 
-النص:
-{content}
-"""
+    title, content, link = get_rss_news(rss)
 
-    summary = ask_ollama(prompt)
+    summary = ask_ollama(build_prompt(content))
 
-    return {
-        "title": "OpenAI",
+    data = {
+        "title": title,
         "summary": summary,
-        "link": url
+        "reference": link
     }
+
+    news_cache["date"] = today
+    news_cache["openai"] = data
+
+    return data
+
+
+# Microsoft News
+@app.get("/microsoft-news")
+def microsoft_news():
+
+    today = datetime.now().date()
+
+    if news_cache["date"] == today and news_cache["microsoft"]:
+        return news_cache["microsoft"]
+
+    rss = "https://blogs.microsoft.com/feed/"
+
+    title, content, link = get_rss_news(rss)
+
+    summary = ask_ollama(build_prompt(content))
+
+    data = {
+        "title": title,
+        "summary": summary,
+        "reference": link
+    }
+
+    news_cache["date"] = today
+    news_cache["microsoft"] = data
+
+    return data
+
+
+# NVIDIA News
+@app.get("/nvidia-news")
+def nvidia_news():
+
+    today = datetime.now().date()
+
+    if news_cache["date"] == today and news_cache["nvidia"]:
+        return news_cache["nvidia"]
+
+    rss = "https://developer.nvidia.com/blog/feed/"
+
+    title, content, link = get_rss_news(rss)
+
+    summary = ask_ollama(build_prompt(content))
+
+    data = {
+        "title": title,
+        "summary": summary,
+        "reference": link
+    }
+
+    news_cache["date"] = today
+    news_cache["nvidia"] = data
+
+    return data

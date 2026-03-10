@@ -14,7 +14,7 @@ MODEL = "qwen2.5:1.5b-instruct"
 
 SENDER_EMAIL = "anoudsultan39@gmail.com"
 RECEIVER_EMAIL = "anoudsultan39@gmail.com"
-APP_PASSWORD = ""
+APP_PASSWORD = "aacl kvkw vvnw tpyr"
 
 # ======================
 # AI
